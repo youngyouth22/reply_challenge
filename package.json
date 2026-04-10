@@ -1,13 +1,17 @@
 {
   "name": "reply_challenge",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Reply Mirror Hackathon — MirrorLife AI Agent System",
+  "main": "run.ts",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "mastra dev",
     "build": "mastra build",
-    "start": "mastra start"
+    "start": "ts-node run.ts",
+    "level1": "ts-node run.ts --level=1",
+    "level2": "ts-node run.ts --level=2",
+    "level3": "ts-node run.ts --level=3",
+    "install-python": "pip install lightgbm scikit-learn numpy"
   },
   "keywords": [],
   "author": "",
@@ -17,6 +21,7 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.87.0",
     "@mastra/core": "^1.16.0",
     "@mastra/evals": "^1.1.2",
     "@mastra/libsql": "^1.7.2",
