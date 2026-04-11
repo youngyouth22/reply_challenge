@@ -18,7 +18,7 @@ import { createWorkflow, createStep } from "@mastra/core/workflows";
 import { z } from "zod";
 
 import { joinSourcesTool } from "../tools/joinSources";
-import { parsePersonasTool } from "../tools/parsePersonas";
+import { parsePersonasWithAgent } from "../agents/personaParserAgent";
 import { engineerFeaturesTool } from "../tools/engineerFeatures";
 import { driftMonitorTool } from "../tools/driftMonitor";
 import { classifierTool } from "../tools/classifierTool";
@@ -97,7 +97,8 @@ const ingestStep = createStep({
 const parsePersonasStep = createStep({
   id: "parsePersonas",
   description:
-    "Analyzes personas.md with Claude Haiku and extracts risk scores",
+    "Analyzes personas.md with the PersonaParserAgent (OpenRouter + claude-haiku-4-5). " +
+    "The agent uses multi-step reasoning and self-validates its JSON via an embedded tool.",
   inputSchema: z.object({
     // carry-forward from ingestStep
     personasPath: z.string(),
@@ -121,12 +122,12 @@ const parsePersonasStep = createStep({
     nPersonas: z.number(),
   }),
   execute: async ({ inputData }) => {
-    console.log("\n[Pipeline] ── Step 2: PersonaParser ──────────────────────");
-    const result = await parsePersonasTool.execute!(
-      { personasPath: inputData.personasPath },
-      {} as any,
-    ) as any;
-    console.log(`[Pipeline] ${result.nPersonas} personas analyzed`);
+    console.log("\n[Pipeline] ── Step 2: PersonaParserAgent (OpenRouter) ────");
+    // Using the Mastra Agent instead of a simple tool:
+    // The agent can reason across multiple steps, self-validate its JSON output,
+    // and automatically retry if the schema is invalid.
+    const result = await parsePersonasWithAgent(inputData.personasPath);
+    console.log(`[Pipeline] ${result.nPersonas} personas analyzed by agent`);
     return {
       // carry-forward
       outputPath: inputData.outputPath,

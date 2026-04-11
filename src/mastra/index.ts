@@ -6,11 +6,12 @@ import { Observability, DefaultExporter, CloudExporter, SensitiveDataFilter } fr
 // import { weatherWorkflow } from './workflows/weather-workflow';
 import { mirrorlifePipeline } from './workflows/mirrorlifePipeline';
 // import { weatherAgent } from './agents/weather-agent';
+import { personaParserAgent } from './agents/personaParserAgent';
 // import { toolCallAppropriatenessScorer, completenessScorer, translationScorer } from './scorers/weather-scorer';
 
 export const mastra = new Mastra({
   workflows: {  mirrorlifePipeline },
-  // agents: { weatherAgent },
+  agents: { personaParserAgent },
   // scorers: { toolCallAppropriatenessScorer, completenessScorer, translationScorer },
   storage: new LibSQLStore({
     id: "mastra-storage",

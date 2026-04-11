@@ -6,3 +6,4 @@
  */
 
 export { weatherAgent } from './weather-agent';
+export { personaParserAgent } from './personaParserAgent';
