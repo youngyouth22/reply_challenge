@@ -23,6 +23,7 @@ import { engineerFeaturesTool } from "../tools/engineerFeatures";
 import { driftMonitorTool } from "../tools/driftMonitor";
 import { classifierTool } from "../tools/classifierTool";
 import { arbiterTool } from "../tools/arbiter";
+import { adaptiveRetrainerTool } from "../tools/adaptiveRetrainer";
 import { outputFormatterTool } from "../tools/outputFormatter";
 
 // ─── Shared sub-schemas ───────────────────────────────────────────────────────
@@ -99,44 +100,17 @@ const parsePersonasStep = createStep({
   description:
     "Analyzes personas.md with the PersonaParserAgent (OpenRouter + claude-haiku-4-5). " +
     "The agent uses multi-step reasoning and self-validates its JSON via an embedded tool.",
-  inputSchema: z.object({
-    // carry-forward from ingestStep
-    personasPath: z.string(),
-    outputPath: z.string(),
-    level: z.number(),
-    trainRatio: z.number(),
-    knownLabels: z.record(z.string(), z.any()).optional(),
-    rows: rowsSchema,
-    nRows: z.number(),
-  }),
+  inputSchema: pipelineInputSchema,
   outputSchema: z.object({
-    // carry-forward for engineerStep
-    outputPath: z.string(),
-    level: z.number(),
-    trainRatio: z.number(),
-    knownLabels: z.record(z.string(), z.any()).optional(),
-    rows: rowsSchema,
-    nRows: z.number(),
     // own output
     scores: z.array(z.record(z.string(), z.any())),
     nPersonas: z.number(),
   }),
   execute: async ({ inputData }) => {
     console.log("\n[Pipeline] ── Step 2: PersonaParserAgent (OpenRouter) ────");
-    // Using the Mastra Agent instead of a simple tool:
-    // The agent can reason across multiple steps, self-validate its JSON output,
-    // and automatically retry if the schema is invalid.
     const result = await parsePersonasWithAgent(inputData.personasPath);
     console.log(`[Pipeline] ${result.nPersonas} personas analyzed by agent`);
     return {
-      // carry-forward
-      outputPath: inputData.outputPath,
-      level: inputData.level,
-      trainRatio: inputData.trainRatio,
-      knownLabels: inputData.knownLabels,
-      rows: inputData.rows,
-      nRows: inputData.nRows,
-      // own
       scores: result.scores,
       nPersonas: result.nPersonas,
     };
@@ -149,17 +123,14 @@ const engineerStep = createStep({
   id: "engineer",
   description: "Calculates all ML features per citizen",
   inputSchema: z.object({
-    // carry-forward
-    outputPath: z.string(),
-    level: z.number(),
-    trainRatio: z.number(),
-    knownLabels: z.record(z.string(), z.any()).optional(),
-    // from ingestStep (via parsePersonasStep carry-forward)
-    rows: rowsSchema,
-    nRows: z.number(),
-    // from parsePersonasStep
-    scores: z.array(z.record(z.string(), z.any())),
-    nPersonas: z.number(),
+    ingest: z.object({
+      rows: rowsSchema,
+      nRows: z.number(),
+    }),
+    parsePersonas: z.object({
+      scores: z.array(z.record(z.string(), z.any())),
+      nPersonas: z.number(),
+    }),
   }),
   outputSchema: z.object({
     // carry-forward for driftStep + classifyStep
@@ -174,13 +145,16 @@ const engineerStep = createStep({
     evalFeatures: featureArraySchema,
     evalUserIds: z.array(z.string()),
   }),
-  execute: async ({ inputData }) => {
+  execute: async ({ inputData, getInitData }) => {
     console.log("\n[Pipeline] ── Step 3: FeatureEngineer ───────────────────");
+
+    const ingestOut = inputData.ingest;
+    const personaOut = inputData.parsePersonas;
 
     const engineerResult = await engineerFeaturesTool.execute!(
       {
-        rows: inputData.rows,
-        personaScores: inputData.scores,
+        rows: ingestOut.rows,
+        personaScores: personaOut.scores,
       },
       {} as any,
     ) as any;
@@ -191,7 +165,8 @@ const engineerStep = createStep({
     );
 
     // ── train / eval separation ──────────────────────────────────────────────
-    const knownLabels = inputData.knownLabels ?? {};
+    const context = getInitData<any>();
+    const knownLabels = context.knownLabels ?? {};
     const hasLabels = Object.keys(knownLabels).length > 0;
 
     let trainFeatures: any[] = [];
@@ -214,13 +189,13 @@ const engineerStep = createStep({
         `[Pipeline] Label split: ${trainFeatures.length} train, ${evalFeatures.length} eval`,
       );
     } else {
-      const splitIdx = Math.floor((features as any[]).length * inputData.trainRatio);
+      const splitIdx = Math.floor((features as any[]).length * context.trainRatio);
       trainFeatures = (features as any[]).slice(0, splitIdx);
       trainLabels = trainFeatures.map(() => 0); // placeholder — LightGBM will use probas directly
       evalFeatures = (features as any[]).slice(splitIdx);
       evalUserIds = evalFeatures.map((f: any) => f.user_id);
       console.log(
-        `[Pipeline] Temporal split ${inputData.trainRatio * 100}%/${(1 - inputData.trainRatio) * 100}%: ${trainFeatures.length} train, ${evalFeatures.length} eval`,
+        `[Pipeline] Temporal split ${context.trainRatio * 100}%/${(1 - context.trainRatio) * 100}%: ${trainFeatures.length} train, ${evalFeatures.length} eval`,
       );
       console.log(
         "[Pipeline] ⚠ No label provided: using LightGBM probabilities directly",
@@ -229,8 +204,8 @@ const engineerStep = createStep({
 
     return {
       // carry-forward
-      outputPath: inputData.outputPath,
-      level: inputData.level,
+      outputPath: context.outputPath,
+      level: context.level,
       // own
       features,
       nCitizens,
@@ -274,46 +249,63 @@ const driftStep = createStep({
     thresholdAdjust: z.number(),
     recommendation: z.string(),
   }),
-  execute: async ({ inputData }) => {
-    console.log("\n[Pipeline] ── Step 4a: DriftMonitor ─────────────────────");
+  execute: async ({ getStepResult }) => {
+    console.log("\n[Pipeline] ── Step 4: DriftMonitor ─────────────────────");
+    const engineerOut = getStepResult<any>("engineer");
+    const { trainFeatures, evalFeatures } = engineerOut;
     const result = await driftMonitorTool.execute!(
       {
-        trainFeatures: inputData.trainFeatures,
-        evalFeatures: inputData.evalFeatures,
+        trainFeatures,
+        evalFeatures,
       },
       {} as any,
     ) as any;
     console.log(`[Pipeline] Drift: ${result.recommendation}`);
+    return result;
+  },
+});
+
+// ─── Step 5: Adaptive Retrainer (Level 2/3) ──────────────────────────────────
+
+const retrainStep = createStep({
+  id: "retrain",
+  description: "Merges current training data with historical Level 1/2 data",
+  inputSchema: z.any(),
+  outputSchema: z.object({
+    updatedFeatures: featureArraySchema,
+    updatedLabels: z.array(z.number()),
+    nTotal: z.number(),
+    message: z.string(),
+  }),
+  execute: async ({ getStepResult }) => {
+    console.log("\n[Pipeline] ── Step 5: AdaptiveRetrainer ─────────────────");
+    const engineerOut = getStepResult<any>("engineer");
+    // Merges new leveled data with history saved in retrainer_state.json
+    const result = await adaptiveRetrainerTool.execute!(
+      {
+        newFeatures: engineerOut.trainFeatures,
+        newLabels: engineerOut.trainLabels,
+        windowSize: 2000,
+        saveState: true,
+      },
+      {} as any,
+    ) as any;
+    console.log(`[Pipeline] Retrainer: ${result.message}`);
     return {
-      // carry-forward
-      outputPath: inputData.outputPath,
-      level: inputData.level,
-      trainFeatures: inputData.trainFeatures,
-      trainLabels: inputData.trainLabels,
-      evalFeatures: inputData.evalFeatures,
-      evalUserIds: inputData.evalUserIds,
-      // own
-      ...result,
+      updatedFeatures: result.updatedFeatures,
+      updatedLabels: result.updatedLabels,
+      nTotal: result.nTotal,
+      message: result.message,
     };
   },
 });
 
-// ─── Step 4b: Classifier ──────────────────────────────────────────────────────
+// ─── Step 6: Classifier ──────────────────────────────────────────────────────
 
 const classifyStep = createStep({
   id: "classify",
   description: "Trains LightGBM and predicts risk probabilities",
-  inputSchema: z.object({
-    // carry-forward
-    outputPath: z.string(),
-    level: z.number(),
-    evalUserIds: z.array(z.string()),
-    thresholdAdjust: z.number(),
-    // own inputs
-    trainFeatures: featureArraySchema,
-    trainLabels: z.array(z.number()),
-    evalFeatures: featureArraySchema,
-  }),
+  inputSchema: z.any(),
   outputSchema: z.object({
     // carry-forward
     outputPath: z.string(),
@@ -326,13 +318,17 @@ const classifyStep = createStep({
     thresholdOpt: z.number(),
     error: z.string().optional(),
   }),
-  execute: async ({ inputData }) => {
-    console.log("\n[Pipeline] ── Step 4b: Classifier (LightGBM) ─────────────");
+  execute: async ({ getInitData, getStepResult }) => {
+    console.log("\n[Pipeline] ── Step 6: Classifier (LightGBM) ─────────────");
+    const retrainOut = getStepResult<any>("retrain");
+    const engineerOut = getStepResult<any>("engineer");
+    const context = getInitData<any>();
+
     const result = await classifierTool.execute!(
       {
-        trainFeatures: inputData.trainFeatures,
-        trainLabels: inputData.trainLabels,
-        evalFeatures: inputData.evalFeatures,
+        trainFeatures: retrainOut.updatedFeatures,
+        trainLabels: retrainOut.updatedLabels,
+        evalFeatures: engineerOut.evalFeatures,
       },
       {} as any,
     ) as any;
@@ -341,10 +337,10 @@ const classifyStep = createStep({
     );
     return {
       // carry-forward
-      outputPath: inputData.outputPath,
-      level: inputData.level,
-      evalUserIds: inputData.evalUserIds,
-      thresholdAdjust: inputData.thresholdAdjust,
+      outputPath: context.outputPath,
+      level: context.level,
+      evalUserIds: engineerOut.evalUserIds,
+      thresholdAdjust: 0,
       // own
       ...result,
     };
@@ -385,27 +381,25 @@ const arbiterStep = createStep({
       }),
     ),
   }),
-  execute: async ({ inputData }) => {
-    console.log("\n[Pipeline] ── Step 5: Arbiter ────────────────────────────");
+  execute: async ({ getStepResult }) => {
+    console.log("\n[Pipeline] ── Step 7: Arbiter ────────────────────────────");
+    const classifyOut = getStepResult<any>("classify");
+    const engineerOut = getStepResult<any>("engineer");
+    const driftOut    = getStepResult<any>("driftCheck");
+
     const result = await arbiterTool.execute!(
       {
-        probas: inputData.probas,
-        userIds: inputData.evalUserIds,
-        thresholdFromClassifier: inputData.thresholdOpt,
-        thresholdAdjust: inputData.thresholdAdjust,
+        probas:                  classifyOut.probas,
+        userIds:                 engineerOut.evalUserIds,
+        thresholdFromClassifier: classifyOut.thresholdOpt,
+        thresholdAdjust:         driftOut.thresholdAdjust,
       },
       {} as any,
     ) as any;
     console.log(
       `[Pipeline] Final threshold=${result.finalThreshold}, ${result.nPositives}/${result.nTotal} at risk`,
     );
-    return {
-      // carry-forward
-      outputPath: inputData.outputPath,
-      level: inputData.level,
-      // own
-      ...result,
-    };
+    return result;
   },
 });
 
@@ -414,11 +408,7 @@ const arbiterStep = createStep({
 const outputStep = createStep({
   id: "output",
   description: "Writes the final submission file",
-  inputSchema: z.object({
-    positiveUserIds: z.array(z.string()),
-    outputPath: z.string(),
-    level: z.number(),
-  }),
+  inputSchema: z.any(),
   outputSchema: z.object({
     outputPath: z.string(),
     nCitizensAtRisk: z.number(),
@@ -427,13 +417,15 @@ const outputStep = createStep({
     validationErrors: z.array(z.string()),
     status: z.string(),
   }),
-  execute: async ({ inputData }) => {
-    console.log("\n[Pipeline] ── Step 6: OutputFormatter ────────────────────");
+  execute: async ({ getInitData, getStepResult }) => {
+    console.log("\n[Pipeline] ── Step 8: OutputFormatter ────────────────────");
+    const arbitrateOut = getStepResult<any>("arbitrate");
+    const context = getInitData<any>();
     const result = await outputFormatterTool.execute!(
       {
-        positiveUserIds: inputData.positiveUserIds,
-        outputPath: inputData.outputPath,
-        level: inputData.level,
+        positiveUserIds: arbitrateOut.positiveUserIds,
+        outputPath:      context.outputPath,
+        level:           context.level,
       },
       {} as any,
     ) as any;
@@ -453,7 +445,7 @@ const outputStep = createStep({
 export const mirrorlifePipeline = createWorkflow({
   id: "mirrorlife-pipeline",
   description:
-    "Complete Reply Mirror Pipeline: ingestion → personas → features → classify → decide → output",
+    "Complete Reply Mirror Pipeline: ingestion → personas → features → drift → retrain → classify → decide → output",
   inputSchema: pipelineInputSchema,
   outputSchema: z.object({
     outputPath: z.string(),
@@ -462,11 +454,12 @@ export const mirrorlifePipeline = createWorkflow({
     status: z.string(),
   }),
 })
-  .then(ingestStep)
-  .then(parsePersonasStep)
+  .parallel([ingestStep, parsePersonasStep])
   .then(engineerStep)
   .then(driftStep)
+  .then(retrainStep)
   .then(classifyStep)
   .then(arbiterStep)
   .then(outputStep)
   .commit();
+

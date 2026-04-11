@@ -10,8 +10,12 @@
  * Configuration: edit DATA_DIR and OUTPUT_DIR below.
  */
 
+import { fileURLToPath } from "url";
 import * as path from "path";
 import { mastra } from "./src/mastra/index";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // ─── CONFIGURATION ────────────────────────────────────────────────────────────
 // Edit these paths to point to your data files

@@ -1,7 +1,11 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import * as fs from 'fs';
+import { fileURLToPath } from 'url';
 import * as path from 'path';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // ─── State save path between levels ─────────────────────────────────────────
 const STATE_FILE = path.resolve(process.cwd(), 'data/retrainer_state.json');

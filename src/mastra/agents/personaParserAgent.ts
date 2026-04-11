@@ -119,7 +119,7 @@ export const personaParserAgent = new Agent({
   name: 'personaParserAgent',
   instructions: PERSONA_SYSTEM_INSTRUCTIONS,
   // Using Claude 3.5 Haiku via OpenRouter: fast, accurate, economical for structured extraction
-  model: openrouter('anthropic/claude-haiku-4-5'),
+  model: openrouter('anthropic/claude-3-5-haiku'),
   tools: {
     validatePersonaJsonTool,
   },
@@ -184,9 +184,10 @@ async function analyzeOnePersonaWithAgent(
       };
     } catch {
       // If the agent already validated via tool, try to recover from tool call results
-      const toolResult = response.steps
-        ?.flatMap(s => s.toolResults ?? [])
-        .find((r: any) => r.toolName === 'validate-persona-json' && r.result?.valid);
+      const allStepResults = (response.steps || []).map(s => s.toolResults || []).flat();
+      const toolResult = allStepResults.find(
+        (r: any) => r.toolName === 'validate-persona-json' && r.result?.valid
+      );
 
       if (toolResult && (toolResult as any).result?.parsed) {
         return (toolResult as any).result.parsed as PersonaScore;
