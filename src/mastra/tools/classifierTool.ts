@@ -59,6 +59,11 @@ export const classifierTool = createTool({
           encoding: 'utf-8',
           maxBuffer: 50 * 1024 * 1024,  // 50 MB buffer
           timeout:   120_000,            // 2 minutes max
+          env: {
+            ...process.env,
+            // Force inclusion of macOS user-level site-packages
+            PYTHONPATH: `${process.env.PYTHONPATH || ''}:/Users/utente/Library/Python/3.9/lib/python/site-packages`
+          },
         }
       );
 

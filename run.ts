@@ -10,6 +10,7 @@
  * Configuration: edit DATA_DIR and OUTPUT_DIR below.
  */
 
+import "dotenv/config";
 import { fileURLToPath } from "url";
 import * as path from "path";
 import { mastra } from "./src/mastra/index";

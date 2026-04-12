@@ -37,3 +37,10 @@ export const mastra = new Mastra({
     },
   }),
 });
+
+
+// # Entre dans le bon dossier
+// cd /Users/utente/Documents/reply_challenge/reply_challenge
+
+// # Puis lance le niveau de ton choix (ex: Niveau 1)
+// npx tsx run.ts --level=1

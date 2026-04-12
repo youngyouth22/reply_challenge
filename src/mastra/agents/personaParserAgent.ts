@@ -118,8 +118,8 @@ export const personaParserAgent = new Agent({
   id: 'persona-parser-agent',
   name: 'personaParserAgent',
   instructions: PERSONA_SYSTEM_INSTRUCTIONS,
-  // Using Claude 3.5 Haiku via OpenRouter: fast, accurate, economical for structured extraction
-  model: openrouter('anthropic/claude-3-5-haiku'),
+  // Using Gemini 2.0 Flash Lite (FREE) via OpenRouter: fast, accurate, and free for the hackathon
+  model: openrouter('google/gemini-2.0-flash-lite-preview-02-05:free'),
   tools: {
     validatePersonaJsonTool,
   },
