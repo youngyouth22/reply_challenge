@@ -106,6 +106,22 @@ export const arbiterTool = createTool({
       console.log(`[Arbiter] Drift adjustment ${thresholdAdjust > 0 ? '+' : ''}${thresholdAdjust} → threshold ${before.toFixed(2)} → ${finalThreshold.toFixed(2)}`);
     }
 
+    // ── SAFETY BARRIER ── prevents extreme thresholds on tiny datasets
+    // We keep a minimum 0.25 (not 0.40) since deep GPS features now provide
+    // a reliable signal even with n < 30 citizens.
+    const SAFETY_MIN = 0.25;
+    const SAFETY_MAX = 0.70;
+
+    if (probas.length < 30) {
+      const before = finalThreshold;
+      finalThreshold = Math.max(SAFETY_MIN, Math.min(SAFETY_MAX, finalThreshold));
+      if (before !== finalThreshold) {
+        console.log(
+          `[Arbiter] Safety barrier (n=${probas.length}): ${before.toFixed(2)} → ${finalThreshold.toFixed(2)}`
+        );
+      }
+    }
+
     // ── Apply final threshold ────────────────────────────────────────────────
     const decisions = probas.map((p, i) => ({
       user_id:  userIds[i] ?? `UNKNOWN_${i}`,

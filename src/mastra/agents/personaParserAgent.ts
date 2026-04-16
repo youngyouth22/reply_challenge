@@ -17,11 +17,18 @@ import { Agent } from '@mastra/core/agent';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { tagTrace } from '../../langfuseTracker';
 
 // ─── OpenRouter provider ──────────────────────────────────────────────────────
 
 const openrouter = createOpenRouter({
   apiKey: process.env.OPENROUTER_API_KEY!,
+  fetch: (url, options) => {
+    return fetch(url, {
+      ...options,
+      signal: AbortSignal.timeout(60000), // 60s timeout to prevent UND_ERR_CONNECT_TIMEOUT
+    });
+  },
 });
 
 // ─── Output schema (must match the downstream pipeline expectations) ──────────
@@ -97,20 +104,17 @@ Your task is to analyze a citizen's descriptive profile and return a structured 
    - 6–7: Multiple converging signals — vigilance recommended.
    - 8–9: Significant decline, isolation, marked behavioral issues.
    - 10: Preventive emergency — multiple critical signals occurring simultaneously.
-4. **Validate your output** by calling the \`validate-persona-json\` tool before returning your final answer. If validation fails, correct your JSON and try again.
 
 ## Output Format
 
-Return ONLY a valid JSON object:
+Return ONLY a valid JSON object. Do NOT add any preamble, conversational text, or markdown blocks. Just the raw JSON.
 {
   "mobility_trend": "increasing" | "stable" | "declining",
   "social_withdrawal": true | false,
   "sleep_issues": true | false,
   "routine_disruption": true | false,
   "risk_score": integer (0–10)
-}
-
-Do NOT wrap in markdown or add any preamble. Just the raw JSON.`;
+}`;
 
 // ─── The Persona Parser Agent ─────────────────────────────────────────────────
 
@@ -118,11 +122,8 @@ export const personaParserAgent = new Agent({
   id: 'persona-parser-agent',
   name: 'personaParserAgent',
   instructions: PERSONA_SYSTEM_INSTRUCTIONS,
-  // Using Gemini 2.0 Flash Lite (FREE) via OpenRouter: fast, accurate, and free for the hackathon
-  model: openrouter('google/gemini-2.0-flash-lite-preview-02-05:free'),
-  tools: {
-    validatePersonaJsonTool,
-  },
+  // Temporarily using a free model for testing purposes
+  model: openrouter('arcee-ai/trinity-large-preview:free'),
 });
 
 // ─── High-level function: analyze the full personas.md file ──────────────────
@@ -148,52 +149,57 @@ function splitPersonasFile(content: string): Record<string, string> {
 }
 
 /**
- * Analyzes a single persona using the Mastra Agent (with OpenRouter).
- * The agent self-validates its JSON output thanks to the validatePersonaJsonTool.
+ * Analyzes a single persona using the Mastra Agent.
+ * We use manual parsing to ensure compatibility with models that don't support tools.
  */
 async function analyzeOnePersonaWithAgent(
   userId: string,
   text: string,
 ): Promise<PersonaScore> {
-  try {
-    const response = await personaParserAgent.generate(
-      [
-        {
-          role: 'user',
-          content: `Citizen ID: ${userId}\n\n### PROFILE:\n${text}`,
-        },
-      ],
-      {
-        maxSteps: 5,  // Allow up to 5 reasoning steps (draft → validate → correct if needed)
-      },
-    );
+  const currentLevel = parseInt(process.env.CURRENT_LEVEL || '1', 10);
+  const trace = tagTrace("PersonaParser", currentLevel);
+  const prompt = `Citizen ID: ${userId}\n\n### PROFILE:\n${text}`;
+  
+  const generation = trace.generation({
+    name: "analyze_persona_with_tracking",
+    model: "arcee-ai/trinity-large-preview:free",
+    input: prompt,
+  });
 
-    // The agent's final text output should be the validated JSON
+  try {
+    const response = await personaParserAgent.generate([{ role: 'user', content: prompt }]);
+
+    generation.end({
+      output: response.text,
+      usage: {
+        totalTokens: response.usage?.totalTokens || 0,
+        promptTokens: (response.usage as any)?.promptTokens || 0,
+        completionTokens: (response.usage as any)?.completionTokens || 0
+      }
+    });
+
     const raw = response.text ?? '';
-    const cleaned = raw.replace(/```json|```/g, '').trim();
+    console.log(`[PersonaParserAgent] RAW RESPONSE for ${userId}: "${raw.substring(0, 100)}..."`);
+    // Use a more aggressive JSON cleaning strategy
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const cleaned = jsonMatch ? jsonMatch[0].trim() : raw.replace(/```json|```/g, '').trim();
 
     try {
       const data = JSON.parse(cleaned);
-      return {
+
+      // Safe extraction with defaults
+      const score: PersonaScore = {
         user_id:            userId,
         mobility_trend:     data.mobility_trend     ?? 'stable',
-        social_withdrawal:  !!data.social_withdrawal,
-        sleep_issues:       !!data.sleep_issues,
-        routine_disruption: !!data.routine_disruption,
+        social_withdrawal:  typeof data.social_withdrawal === 'boolean' ? data.social_withdrawal : Boolean(data.social_withdrawal),
+        sleep_issues:       typeof data.sleep_issues === 'boolean'    ? data.sleep_issues      : Boolean(data.sleep_issues),
+        routine_disruption: typeof data.routine_disruption === 'boolean' ? data.routine_disruption : Boolean(data.routine_disruption),
         risk_score:         Math.min(10, Math.max(0, parseInt(String(data.risk_score)) || 5)),
       };
-    } catch {
-      // If the agent already validated via tool, try to recover from tool call results
-      const allStepResults = (response.steps || []).map(s => s.toolResults || []).flat();
-      const toolResult = allStepResults.find(
-        (r: any) => r.toolName === 'validate-persona-json' && r.result?.valid
-      );
 
-      if (toolResult && (toolResult as any).result?.parsed) {
-        return (toolResult as any).result.parsed as PersonaScore;
-      }
-
-      throw new Error(`Could not parse agent output for ${userId}: "${raw}"`);
+      return score;
+    } catch (e) {
+      throw new Error(`Could not parse agent output for ${userId}: "${raw}". Error: ${e}`);
     }
   } catch (err) {
     console.error(`[PersonaParserAgent] Error for ${userId}:`, err);
@@ -222,7 +228,7 @@ export async function parsePersonasWithAgent(personasPath: string): Promise<{
 
   const scores: PersonaScore[] = [];
 
-  // Sequential to respect OpenRouter rate limits
+  // Sequential with a small delay to respect OpenRouter rate limits
   for (const [userId, text] of Object.entries(sections)) {
     const score = await analyzeOnePersonaWithAgent(userId, text);
     scores.push(score);
@@ -230,6 +236,8 @@ export async function parsePersonasWithAgent(personasPath: string): Promise<{
       `[PersonaParserAgent] ${userId} → risk_score=${score.risk_score}, ` +
       `withdrawal=${score.social_withdrawal}, mobility=${score.mobility_trend}`,
     );
+    // Add 1s delay to mitigate 429 rate limit errors (especially for free models)
+    await new Promise(resolve => setTimeout(resolve, 1000));
   }
 
   return { scores, nPersonas: scores.length };

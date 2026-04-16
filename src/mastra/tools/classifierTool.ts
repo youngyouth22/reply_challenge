@@ -61,8 +61,10 @@ export const classifierTool = createTool({
           timeout:   120_000,            // 2 minutes max
           env: {
             ...process.env,
-            // Force inclusion of macOS user-level site-packages
-            PYTHONPATH: `${process.env.PYTHONPATH || ''}:/Users/utente/Library/Python/3.9/lib/python/site-packages`
+            // Force inclusion of macOS user-level site-packages (using dynamic HOME)
+            PYTHONPATH: `${process.env.PYTHONPATH || ''}:${process.env.HOME}/Library/Python/3.9/lib/python/site-packages`,
+            // Fix for LightGBM on Apple Silicon Macs: point to Homebrew's libomp
+            DYLD_LIBRARY_PATH: `${process.env.DYLD_LIBRARY_PATH || ''}:/opt/homebrew/lib:/opt/homebrew/opt/libomp/lib`
           },
         }
       );

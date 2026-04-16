@@ -41,6 +41,12 @@ export const joinSourcesTool = createTool({
   outputSchema: z.object({
     rows:  z.array(mergedRowSchema),
     nRows: z.number(),
+    // All raw GPS pings per user (for deep mobility analysis)
+    locationPings: z.record(z.string(), z.array(z.object({
+      lat: z.number(),
+      lng: z.number(),
+      timestamp: z.string(),
+    }))),
   }),
 
   execute: async (context) => {
@@ -109,6 +115,6 @@ export const joinSourcesTool = createTool({
       } satisfies z.infer<typeof mergedRowSchema>;
     });
 
-    return { rows, nRows: rows.length };
+    return { rows, nRows: rows.length, locationPings: locsByUser };
   },
 });

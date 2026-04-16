@@ -67,6 +67,7 @@ const ingestStep = createStep({
     // own output
     rows: rowsSchema,
     nRows: z.number(),
+    locationPings: z.record(z.string(), z.array(z.record(z.string(), z.any()))),
   }),
   execute: async ({ inputData }) => {
     console.log("\n[Pipeline] ── Step 1: DataIngestion ──────────────────────");
@@ -89,6 +90,7 @@ const ingestStep = createStep({
       // own
       rows: result.rows,
       nRows: result.nRows,
+      locationPings: result.locationPings ?? {},
     };
   },
 });
@@ -126,6 +128,7 @@ const engineerStep = createStep({
     ingest: z.object({
       rows: rowsSchema,
       nRows: z.number(),
+      locationPings: z.record(z.string(), z.array(z.record(z.string(), z.any()))).optional(),
     }),
     parsePersonas: z.object({
       scores: z.array(z.record(z.string(), z.any())),
@@ -155,6 +158,7 @@ const engineerStep = createStep({
       {
         rows: ingestOut.rows,
         personaScores: personaOut.scores,
+        locationPings: ingestOut.locationPings ?? {},
       },
       {} as any,
     ) as any;
@@ -180,25 +184,31 @@ const engineerStep = createStep({
         if (label !== undefined) {
           trainFeatures.push(f);
           trainLabels.push(Number(label));
-        } else {
-          evalFeatures.push(f);
-          evalUserIds.push(f.user_id);
         }
       });
+      // For prediction, we always include EVERYONE
+      evalFeatures = features as any[];
+      evalUserIds = evalFeatures.map((f: any) => f.user_id);
+
       console.log(
-        `[Pipeline] Label split: ${trainFeatures.length} train, ${evalFeatures.length} eval`,
+        `[Pipeline] Label split: ${trainFeatures.length} train, ${evalFeatures.length} total predict`,
       );
     } else {
       const splitIdx = Math.floor((features as any[]).length * context.trainRatio);
+
+      // We still use a split for internal training/calibration (80% by default)
       trainFeatures = (features as any[]).slice(0, splitIdx);
-      trainLabels = trainFeatures.map(() => 0); // placeholder — LightGBM will use probas directly
-      evalFeatures = (features as any[]).slice(splitIdx);
+      trainLabels = trainFeatures.map(() => 0); // placeholder — LLM scores provide the signal
+
+      // BUT we predict for EVERYONE in the final output
+      evalFeatures = features as any[];
       evalUserIds = evalFeatures.map((f: any) => f.user_id);
+
       console.log(
-        `[Pipeline] Temporal split ${context.trainRatio * 100}%/${(1 - context.trainRatio) * 100}%: ${trainFeatures.length} train, ${evalFeatures.length} eval`,
+        `[Pipeline] Dataset coverage: ${trainFeatures.length} train (calibration), ${evalFeatures.length} total (prediction)`,
       );
       console.log(
-        "[Pipeline] ⚠ No label provided: using LightGBM probabilities directly",
+        "[Pipeline] ⚠ Level 1 Mode: Using full dataset for evaluation to ensure complete submission",
       );
     }
 

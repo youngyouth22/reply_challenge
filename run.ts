@@ -14,6 +14,7 @@ import "dotenv/config";
 import { fileURLToPath } from "url";
 import * as path from "path";
 import { mastra } from "./src/mastra/index";
+import { flush, printSessionCost, getSessionId } from "./src/langfuseTracker";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,6 +62,13 @@ async function main() {
   console.log(`  personas.md   : ${CONFIG.personasPath}`);
   console.log(`  output        : ${CONFIG.outputPath}`);
   console.log("");
+
+  // ─── Pre-flight checks ───────────────────────────────────────────────────
+  if (!process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY.includes("YOUR_KEY")) {
+    console.error("\n[ERROR] OPENROUTER_API_KEY is missing or invalid in your .env file.");
+    console.error("Please add a valid key to run the persona analysis agent.");
+    process.exit(1);
+  }
 
   // Create the output folder if it does not exist
   const fs = await import("fs");
@@ -137,6 +145,15 @@ async function main() {
         console.error("  -", e),
       );
     }
+
+    // Langfuse Tracking & Session ID
+    await flush();
+    await printSessionCost();
+    const sessionIdPath = path.join(OUTPUT_DIR, "session_id.txt");
+    fs.writeFileSync(sessionIdPath, getSessionId());
+    
+    console.log(`\n[Reply] Session ID à soumettre : ${getSessionId()}`);
+    console.log(`[Reply] Session ID sauvegardé : output/session_id.txt`);
   } catch (err: any) {
     console.error("\n[PIPELINE ERROR]", err.message);
     console.error(err.stack);
