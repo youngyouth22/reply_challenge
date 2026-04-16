@@ -6,3 +6,4 @@
  */
 
 export { personaParserAgent } from './personaParserAgent';
+export { textAnalyzerAgent } from './textAnalyzer';

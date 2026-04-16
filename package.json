@@ -11,6 +11,7 @@
     "level1": "tsx run.ts --level=1",
     "level2": "tsx run.ts --level=2",
     "level3": "tsx run.ts --level=3",
+    "pipeline": "tsx run.ts",
     "install-python": "pip install lightgbm scikit-learn numpy"
   },
   "keywords": [],

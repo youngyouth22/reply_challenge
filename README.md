@@ -1,27 +1,83 @@
-# reply_challenge
+# Financial Fraud Detection Pipeline — Reply Challenge 2026
 
-Welcome to your new [Mastra](https://mastra.ai/) project! We're excited to see what you'll build.
+Fraud Detection system built with **Mastra**. This agentic pipeline is designed to detect fraudulent transactions in real-time by correlating multiple data sources and using advanced LLM reasoning coupled with Machine Learning.
 
-## Getting Started
+## 🚀 Overview
 
-Start the development server:
+The pipeline orchestrates 8 specialized agents/tools:
+1.  **Data Ingestion**: Merges Transactions (CSV), Locations (JSON), Users (JSON), Mails (JSON), and SMS (JSON).
+2.  **Text Analyzer**: Uses **Gemini 2.0 Flash** to detect phishing and social engineering in emails/SMS.
+3.  **Feature Engineer**: Computes 30+ features (transactional, behavioral, geospatial, network, and LLM-derived).
+4.  **Drift Monitor**: Monitors population stability (PSI) between batches.
+5.  **Classifier**: Trains a **LightGBM** model. For Level 1, it implements **Pseudo-labeling** based on LLM suspicion scores.
+6.  **Arbiter**: Optimizes the decision threshold using an **asymmetric cost function** (TP - λ*FP - μ*FN).
+7.  **Adaptive Retrainer**: Manages a sliding window of historical data across levels.
+8.  **Output Formatter**: Generates the final submission file (`output_levelN.txt`).
 
-```shell
-npm run dev
+## 🛠 Prerequisites
+
+### Node.js
+- **Version**: >= 22.13.0
+- **Install dependencies**:
+  ```bash
+  npm install
+  ```
+
+### Python
+- **Version**: >= 3.9
+- **Required Libraries**:
+  ```bash
+  pip install lightgbm scikit-learn numpy
+  ```
+  *(Or run `npm run install-python`)*
+
+## ⚙️ Configuration
+
+Create a `.env` file in the root directory (use `.env.example` as a template):
+```env
+OPENROUTER_API_KEY=your_key_here
+TEAM_NAME=antigravity
+LANGFUSE_PUBLIC_KEY=...
+LANGFUSE_SECRET_KEY=...
+LANGFUSE_HOST=https://us.cloud.langfuse.com
 ```
 
-Open [http://localhost:4111](http://localhost:4111) in your browser to access [Mastra Studio](https://mastra.ai/docs/getting-started/studio). It provides an interactive UI for building and testing your agents, along with a REST API that exposes your Mastra application as a local service. This lets you start building without worrying about integration right away.
+## 🏃 Running the Pipeline
 
-You can start editing files inside the `src/mastra` directory. The development server will automatically reload whenever you make changes.
+### Full Automated Challenge (Levels 1 to 5)
+To execute the entire challenge end-to-end (download datasets, run sequentially, and maintain state), use the main automation script:
+```bash
+./run_all_levels.sh
+```
 
-## Learn more
+### Individual Levels
+You can run a specific level with standard scripts:
+```bash
+npm run level1
+npm run level2
+npm run level3
+```
 
-To learn more about Mastra, visit our [documentation](https://mastra.ai/docs/). Your bootstrapped project includes example code for [agents](https://mastra.ai/docs/agents/overview), [tools](https://mastra.ai/docs/agents/using-tools), [workflows](https://mastra.ai/docs/workflows/overview), [scorers](https://mastra.ai/docs/evals/overview), and [observability](https://mastra.ai/docs/observability/overview).
+### Custom Execution (Flexible)
+For more control, use the generic pipeline command to specify a level and a custom data directory:
+```bash
+# Example: Running Level 4 with data in a custom folder
+npm run pipeline -- --level=4 --data=./data/level4
+```
 
-If you're new to AI agents, check out our [course](https://mastra.ai/course) and [YouTube videos](https://youtube.com/@mastra-ai). You can also join our [Discord](https://discord.gg/BTYqqHKUrf) community to get help and share your projects.
+> [!NOTE]
+> The pipeline automatically saves its state in `data/retrainer_state.json` to maintain continuity between level executions.
 
-## Deploy on Mastra Cloud
+## 📊 Monitoring
 
-[Mastra Cloud](https://cloud.mastra.ai/) gives you a serverless agent environment with atomic deployments. Access your agents from anywhere and monitor performance. Make sure they don't go off the rails with evals and tracing.
+- **Mastra Studio**: Run `npm run dev` and open `localhost:4111` to view live traces and agent logs.
+- **Langfuse**: All LLM calls are tracked in Langfuse for performance and cost auditing.
 
-Check out the [deployment guide](https://mastra.ai/docs/deployment/overview) for more details.
+## 📁 Project Structure
+
+- `src/mastra/agents`: AI Agent definitions (TextAnalyzer, etc.).
+- `src/mastra/tools`: Technical tools for data processing and ML.
+- `src/mastra/workflows`: The execution pipeline definition.
+- `src/python`: LightGBM core logic.
+- `data/`: Place challenge datasets here.
+
